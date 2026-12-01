@@ -1,0 +1,5 @@
+numpy<2
+scipy
+opencv-python-headless
+matplotlib
+pytest

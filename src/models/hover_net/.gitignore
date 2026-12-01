@@ -1,0 +1,25 @@
+.vscode
+*__pycache__
+
+# directories
+.idea/
+cache/
+dataset/
+docs/
+examples/
+exp_output/
+logs*/
+
+# checkpoint paths
+*.npz
+*.png
+*.log
+
+
+#swap files
+*.swp
+
+
+#MAC related files
+*.DS_Store
+*._.DS_Store

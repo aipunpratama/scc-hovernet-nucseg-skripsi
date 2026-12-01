@@ -1,0 +1,25 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# Local data, environments, and experiment outputs
+/Dataset/
+/data/
+/env_skripsi/
+/logs_nucseg/
+/outputs/
+/Skripsi-Vault/
+*.tar
+*.pt
+*.pth
+*.ckpt
+*.npy
+
