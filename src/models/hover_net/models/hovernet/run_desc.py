@@ -210,8 +210,10 @@ def viz_step_output(raw_data, nr_types=None):
     if nr_types is not None:
         true_tp, pred_tp = raw_data["tp"]
 
-    aligned_shape = [list(imgs.shape), list(true_np.shape), list(pred_np.shape)]
-    aligned_shape = np.min(np.array(aligned_shape), axis=0)[1:3]
+    aligned_shape = np.min(
+        np.array([imgs.shape[1:3], true_np.shape[1:3], pred_np.shape[1:3]]),
+        axis=0,
+    )
 
     cmap = plt.get_cmap("jet")
 
