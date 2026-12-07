@@ -24,8 +24,8 @@ from .run_desc import proc_valid_step_output, train_step, valid_step, viz_step_o
 # TODO: training config only ?
 # TODO: switch all to function name String for all option
 def get_config(nr_type, mode):
-    batch_size_p0 = int(os.environ.get("HOVERNET_BATCH_SIZE_P0", "16"))
-    batch_size_p1 = int(os.environ.get("HOVERNET_BATCH_SIZE_P1", "8"))
+    batch_size_p0 = int(os.environ.get("HOVERNET_BATCH_SIZE_P0", "8"))
+    batch_size_p1 = int(os.environ.get("HOVERNET_BATCH_SIZE_P1", "4"))
     nr_procs_train = int(os.environ.get("HOVERNET_NR_PROCS", "2"))
     nr_procs_valid = int(os.environ.get("HOVERNET_NR_PROCS_VALID", "2"))
     nr_epochs_p0 = int(os.environ.get("HOVERNET_EPOCHS_P0", "50"))
