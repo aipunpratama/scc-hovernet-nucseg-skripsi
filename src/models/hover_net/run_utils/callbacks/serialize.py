@@ -36,6 +36,8 @@ class _Scalar(object):
 
     @staticmethod
     def to_json(value):
+        if isinstance(value, np.generic):
+            return value.item()
         return value
 
     @staticmethod
