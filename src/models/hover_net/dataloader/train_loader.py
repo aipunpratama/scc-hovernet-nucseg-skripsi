@@ -9,6 +9,18 @@ import numpy as np
 import scipy.io as sio
 import torch.utils.data
 
+# imgaug 0.4.0 uses dtype groups removed from NumPy 2.
+if not hasattr(np, "sctypes"):
+    setattr(
+        np,
+        "sctypes",
+        {
+            "int": [np.int8, np.int16, np.int32, np.int64, np.intp],
+            "uint": [np.uint8, np.uint16, np.uint32, np.uint64, np.uintp],
+            "float": [np.float16, np.float32, np.float64, np.longdouble],
+        },
+    )
+
 import imgaug as ia
 from imgaug import augmenters as iaa
 from misc.utils import cropping_center
