@@ -1,4 +1,4 @@
-"""run_train.py
+﻿"""run_train.py
 
 Main HoVer-Net training script.
 
@@ -19,12 +19,18 @@ import cv2
 
 cv2.setNumThreads(0)
 import argparse
+import gc
 import glob
 import importlib
 import inspect
 import json
 import sys
 import os
+# Honor --gpu before importing torch so CUDA_VISIBLE_DEVICES takes effect
+for _arg in sys.argv[1:]:
+    if _arg.startswith("--gpu="):
+        os.environ["CUDA_VISIBLE_DEVICES"] = _arg.split("=", 1)[1]
+        break
 import shutil
 current_dir = os.path.dirname(os.path.realpath(__file__))
 # Bersihkan memori path VS Code agar Python tidak tersesat ke folder luar
@@ -144,6 +150,7 @@ class TrainManager(Config):
             shuffle=run_mode == "train",
             drop_last=run_mode == "train",
             worker_init_fn=worker_init_fn,
+            **({"prefetch_factor": 1} if nr_procs > 0 else {}),
         )
         return dataloader
 
@@ -228,7 +235,7 @@ class TrainManager(Config):
                 if pretrained_path == -1:
                     # * depend on logging format so may be broken if logging format has been changed
                     pretrained_path = get_last_chkpt_path(prev_log_dir, net_name)
-                    net_state_dict = torch.load(pretrained_path)["desc"]
+                    net_state_dict = torch.load(pretrained_path, map_location="cpu", weights_only=False)["desc"]
                 else:
                     chkpt_ext = os.path.basename(pretrained_path).split(".")[-1]
                     if chkpt_ext == "npz":
@@ -237,7 +244,7 @@ class TrainManager(Config):
                             k: torch.from_numpy(v) for k, v in net_state_dict.items()
                         }
                     elif chkpt_ext == "tar":  # ! assume same saving format we desire
-                        net_state_dict = torch.load(pretrained_path)["desc"]
+                        net_state_dict = torch.load(pretrained_path, map_location="cpu", weights_only=False)["desc"]
 
                 colored_word = colored(net_name, color="red", attrs=["bold"])
                 print(
@@ -300,13 +307,15 @@ class TrainManager(Config):
         main_runner.state.log_dir = log_dir
 
         if resuming_phase:
-            ckpt = torch.load(last_ckpt_path, map_location="cuda")
+            ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=False)
             resume_epoch = int(ckpt["epoch"])
             for net_name, saved_info in ckpt.get("run_info", {}).items():
                 if net_name in net_run_info:
                     for key, state_dict in saved_info.items():
                         if key in net_run_info[net_name]:
                             net_run_info[net_name][key].load_state_dict(state_dict)
+            del ckpt
+            gc.collect()
             main_runner.state.curr_epoch = resume_epoch
             for cb in (
                 runner_dict["valid"].event_handler_dict.get(Events.EPOCH_COMPLETED, [])
@@ -315,7 +324,7 @@ class TrainManager(Config):
             ):
                 if hasattr(cb, "restore_from_json") and self.logging:
                     cb.restore_from_json(log_info["json_file"])
-            print(f"[Resume] Loaded {last_ckpt_path} — resuming at epoch {resume_epoch + 1}/{opt['nr_epochs']}")
+            print(f"[Resume] Loaded {last_ckpt_path} â€” resuming at epoch {resume_epoch + 1}/{opt['nr_epochs']}")
 
         # start the run loop
         main_runner.run(opt["nr_epochs"])
@@ -323,6 +332,12 @@ class TrainManager(Config):
         if self.logging:
             with open(done_flag, "w") as f:
                 f.write("done\n")
+            tfwriter.close()
+
+        del loader_dict, runner_dict, net_run_info, main_runner
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
         print("\n")
         print("########################################################")

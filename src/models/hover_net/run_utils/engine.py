@@ -1,3 +1,4 @@
+import gc
 import tqdm
 from enum import Enum
 
@@ -197,10 +198,11 @@ class RunEngine(object):
             self.state.curr_epoch += 1
             self.__trigger_events(Events.EPOCH_COMPLETED)
 
-            # TODO: [CRITICAL] align the protocol
-            self.state.run_accumulated_output.append(
-                self.state.epoch_accumulated_output
-            )
+            # Free per-epoch accumulated buffers immediately instead of pinning them across epochs
+            self.state.epoch_accumulated_output.clear()
+            self.state.step_output = None
+            self.state.run_accumulated_output.clear()
+            gc.collect()
 
             if not chained and self.state.should_stop:
                 print(f"[EarlyStopping] Stopping training early at epoch {self.state.curr_epoch}.")

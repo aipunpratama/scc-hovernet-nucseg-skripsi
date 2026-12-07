@@ -12,6 +12,7 @@ Usage:
 """
 
 import argparse
+import gc
 import json
 import os
 import sys
@@ -70,6 +71,7 @@ def build_dataloaders(nucseg_dir: str, batch_size: int, num_workers: int):
             num_workers=num_workers,
             worker_init_fn=_worker_init_fn if num_workers > 0 else None,
             pin_memory=torch.cuda.is_available(),
+            **({"prefetch_factor": 1} if num_workers > 0 else {}),
         )
     return loaders["train"], loaders["val"]
 
@@ -253,6 +255,10 @@ def main():
 
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
+
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
         if args.patience > 0 and patience_counter >= args.patience:
             stopped_early = True

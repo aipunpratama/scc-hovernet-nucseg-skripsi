@@ -1,4 +1,5 @@
 import csv
+import gc
 import glob
 import os
 import re
@@ -69,6 +70,7 @@ class FileLoader(torch.utils.data.Dataset):
         self.mask_shape = mask_shape
         self.input_shape = input_shape
         self.id = 0
+        self._sample_count = 0
         self.target_gen_func = target_gen[0]
         self.target_gen_kwargs = target_gen[1]
         if setup_augmentor:
@@ -92,6 +94,11 @@ class FileLoader(torch.utils.data.Dataset):
         # split stacked channel into image and label
         img = (data[..., :3]).astype("uint8")  # RGB images
         ann = (data[..., 3:]).astype("int32")  # instance ID map and type map
+        del data
+
+        self._sample_count += 1
+        if self._sample_count % 256 == 0:
+            gc.collect()
 
         if self.shape_augs is not None:
             shape_augs = self.shape_augs.to_deterministic()

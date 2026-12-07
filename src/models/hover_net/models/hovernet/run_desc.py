@@ -84,28 +84,24 @@ def train_step(batch_data, run_info):
     optimizer.step()
     ####
 
-    # pick 2 random sample from the batch for visualization
-    sample_indices = torch.randint(0, true_np.shape[0], (2,))
-
-    imgs = (imgs[sample_indices]).byte()  # to uint8
-    imgs = imgs.permute(0, 2, 3, 1).contiguous().cpu().numpy()
-
-    pred_dict["np"] = pred_dict["np"][..., 1]  # return pos only
-    pred_dict = {
-        k: v[sample_indices].detach().cpu().numpy() for k, v in pred_dict.items()
-    }
-
-    true_dict["np"] = true_np
-    true_dict = {
-        k: v[sample_indices].detach().cpu().numpy() for k, v in true_dict.items()
-    }
-
-    # * Its up to user to define the protocol to process the raw output per step!
-    result_dict["raw"] = {  # protocol for contents exchange within `raw`
-        "img": imgs,
-        "np": (true_dict["np"], pred_dict["np"]),
-        "hv": (true_dict["hv"], pred_dict["hv"]),
-    }
+    # Skip copying sample images back to CPU every step unless explicitly requested
+    if state_info.get("viz_train", False):
+        sample_indices = torch.randint(0, true_np.shape[0], (2,))
+        imgs = (imgs[sample_indices]).byte()
+        imgs = imgs.permute(0, 2, 3, 1).contiguous().cpu().numpy()
+        pred_dict["np"] = pred_dict["np"][..., 1]
+        pred_dict = {
+            k: v[sample_indices].detach().cpu().numpy() for k, v in pred_dict.items()
+        }
+        true_dict["np"] = true_np
+        true_dict = {
+            k: v[sample_indices].detach().cpu().numpy() for k, v in true_dict.items()
+        }
+        result_dict["raw"] = {
+            "img": imgs,
+            "np": (true_dict["np"], pred_dict["np"]),
+            "hv": (true_dict["hv"], pred_dict["hv"]),
+        }
     return result_dict
 
 
@@ -151,19 +147,47 @@ def valid_step(batch_data, run_info):
             type_map = type_map.type(torch.float32)
             pred_dict["tp"] = type_map
 
-    # * Its up to user to define the protocol to process the raw output per step!
+    # Compute exact batch validation scalars here so we don't buffer 1+ GB of arrays in RAM
+    prob_np_cpu = pred_dict["np"].cpu().numpy()
+    true_np_cpu = true_dict["np"].cpu().numpy()
+    pred_hv_cpu = pred_dict["hv"].cpu().numpy()
+    true_hv_cpu = true_dict["hv"].cpu().numpy()
+    pred_np_bin = prob_np_cpu > 0.5
+    true_np_bin = true_np_cpu == 1
+
+    stats = {
+        "over_inter": int(np.logical_and(pred_np_bin, true_np_bin).sum()),
+        "over_total": int(pred_np_bin.sum() + true_np_bin.sum()),
+        "over_correct": int((pred_np_bin.astype(np.int64) == true_np_cpu).sum()),
+        "nr_pixels": int(true_np_cpu.size),
+        "over_squared_error": float(np.square(pred_hv_cpu - true_hv_cpu).sum()),
+    }
+
     result_dict = {  # protocol for contents exchange within `raw`
+        "stats": stats,
         "raw": {
             "imgs": imgs.numpy(),
-            "true_np": true_dict["np"].cpu().numpy(),
-            "true_hv": true_dict["hv"].cpu().numpy(),
-            "prob_np": pred_dict["np"].cpu().numpy(),
-            "pred_hv": pred_dict["hv"].cpu().numpy(),
-        }
+            "true_np": true_np_cpu,
+            "true_hv": true_hv_cpu,
+            "prob_np": prob_np_cpu,
+            "pred_hv": pred_hv_cpu,
+        },
     }
     if model.module.nr_types is not None:
-        result_dict["raw"]["true_tp"] = true_dict["tp"].cpu().numpy()
-        result_dict["raw"]["pred_tp"] = pred_dict["tp"].cpu().numpy()
+        nr_types = int(model.module.nr_types)
+        true_tp_cpu = true_dict["tp"].cpu().numpy()
+        pred_tp_cpu = pred_dict["tp"].cpu().numpy()
+        tp_inter = np.zeros(nr_types, dtype=np.int64)
+        tp_total = np.zeros(nr_types, dtype=np.int64)
+        for type_id in range(nr_types):
+            t_mask = true_tp_cpu == type_id
+            p_mask = pred_tp_cpu == type_id
+            tp_inter[type_id] = int(np.logical_and(t_mask, p_mask).sum())
+            tp_total[type_id] = int(t_mask.sum() + p_mask.sum())
+        stats["tp_inter"] = tp_inter
+        stats["tp_total"] = tp_total
+        result_dict["raw"]["true_tp"] = true_tp_cpu
+        result_dict["raw"]["pred_tp"] = pred_tp_cpu
     return result_dict
 
 
@@ -210,10 +234,8 @@ def viz_step_output(raw_data, nr_types=None):
     if nr_types is not None:
         true_tp, pred_tp = raw_data["tp"]
 
-    aligned_shape = np.min(
-        np.array([imgs.shape[1:3], true_np.shape[1:3], pred_np.shape[1:3]]),
-        axis=0,
-    )
+    aligned_shape = [list(imgs.shape[1:3]), list(true_np.shape[1:3]), list(pred_np.shape[1:3])]
+    aligned_shape = np.min(np.array(aligned_shape), axis=0)
 
     cmap = plt.get_cmap("jet")
 
@@ -276,59 +298,83 @@ def proc_valid_step_output(raw_data, nr_types=None):
         total = (pred + true).sum()
         return inter, total
 
-    over_inter = 0
-    over_total = 0
-    over_correct = 0
-    prob_np = raw_data["prob_np"]
-    true_np = raw_data["true_np"]
-    for idx in range(len(raw_data["true_np"])):
-        patch_prob_np = prob_np[idx]
-        patch_true_np = true_np[idx]
-        patch_pred_np = np.array(patch_prob_np > 0.5, dtype=np.int32)
-        inter, total = _dice_info(patch_true_np, patch_pred_np, 1)
-        correct = (patch_pred_np == patch_true_np).sum()
-        over_inter += inter
-        over_total += total
-        over_correct += correct
-    nr_pixels = len(true_np) * np.size(true_np[0])
-    acc_np = over_correct / nr_pixels
-    dice_np = 2 * over_inter / (over_total + 1.0e-8)
-    track_value("np_acc", acc_np, "scalar")
-    track_value("np_dice", dice_np, "scalar")
+    stats = raw_data.get("_stats")
+    if stats is not None:
+        nr_pixels = stats["nr_pixels"]
+        acc_np = stats["over_correct"] / nr_pixels
+        dice_np = 2 * stats["over_inter"] / (stats["over_total"] + 1.0e-8)
+        track_value("np_acc", acc_np, "scalar")
+        track_value("np_dice", dice_np, "scalar")
 
-    # * TP statistic
-    if nr_types is not None:
-        pred_tp = raw_data["pred_tp"]
-        true_tp = raw_data["true_tp"]
-        for type_id in range(0, nr_types):
-            over_inter = 0
-            over_total = 0
-            for idx in range(len(raw_data["true_np"])):
-                patch_pred_tp = pred_tp[idx]
-                patch_true_tp = true_tp[idx]
-                inter, total = _dice_info(patch_true_tp, patch_pred_tp, type_id)
-                over_inter += inter
-                over_total += total
-            dice_tp = 2 * over_inter / (over_total + 1.0e-8)
-            track_value("tp_dice_%d" % type_id, dice_tp, "scalar")
+        if nr_types is not None and "tp_inter" in stats:
+            for type_id in range(0, nr_types):
+                dice_tp = 2 * stats["tp_inter"][type_id] / (stats["tp_total"][type_id] + 1.0e-8)
+                track_value("tp_dice_%d" % type_id, float(dice_tp), "scalar")
 
-    # * HV regression statistic
-    pred_hv = raw_data["pred_hv"]
-    true_hv = raw_data["true_hv"]
+        mse = stats["over_squared_error"] / nr_pixels
+        track_value("hv_mse", float(mse), "scalar")
 
-    over_squared_error = 0
-    for idx in range(len(raw_data["true_np"])):
-        patch_pred_hv = pred_hv[idx]
-        patch_true_hv = true_hv[idx]
-        squared_error = patch_pred_hv - patch_true_hv
-        squared_error = squared_error * squared_error
-        over_squared_error += squared_error.sum()
-    mse = over_squared_error / nr_pixels
-    track_value("hv_mse", mse, "scalar")
+        true_np = raw_data["true_np"]
+        prob_np = raw_data["prob_np"]
+        true_hv = raw_data["true_hv"]
+        pred_hv = raw_data["pred_hv"]
+        if nr_types is not None:
+            true_tp = raw_data["true_tp"]
+            pred_tp = raw_data["pred_tp"]
+    else:
+        over_inter = 0
+        over_total = 0
+        over_correct = 0
+        prob_np = raw_data["prob_np"]
+        true_np = raw_data["true_np"]
+        for idx in range(len(raw_data["true_np"])):
+            patch_prob_np = prob_np[idx]
+            patch_true_np = true_np[idx]
+            patch_pred_np = np.array(patch_prob_np > 0.5, dtype=np.int32)
+            inter, total = _dice_info(patch_true_np, patch_pred_np, 1)
+            correct = (patch_pred_np == patch_true_np).sum()
+            over_inter += inter
+            over_total += total
+            over_correct += correct
+        nr_pixels = len(true_np) * np.size(true_np[0])
+        acc_np = over_correct / nr_pixels
+        dice_np = 2 * over_inter / (over_total + 1.0e-8)
+        track_value("np_acc", acc_np, "scalar")
+        track_value("np_dice", dice_np, "scalar")
+
+        # * TP statistic
+        if nr_types is not None:
+            pred_tp = raw_data["pred_tp"]
+            true_tp = raw_data["true_tp"]
+            for type_id in range(0, nr_types):
+                over_inter = 0
+                over_total = 0
+                for idx in range(len(raw_data["true_np"])):
+                    patch_pred_tp = pred_tp[idx]
+                    patch_true_tp = true_tp[idx]
+                    inter, total = _dice_info(patch_true_tp, patch_pred_tp, type_id)
+                    over_inter += inter
+                    over_total += total
+                dice_tp = 2 * over_inter / (over_total + 1.0e-8)
+                track_value("tp_dice_%d" % type_id, dice_tp, "scalar")
+
+        # * HV regression statistic
+        pred_hv = raw_data["pred_hv"]
+        true_hv = raw_data["true_hv"]
+
+        over_squared_error = 0
+        for idx in range(len(raw_data["true_np"])):
+            patch_pred_hv = pred_hv[idx]
+            patch_true_hv = true_hv[idx]
+            squared_error = patch_pred_hv - patch_true_hv
+            squared_error = squared_error * squared_error
+            over_squared_error += squared_error.sum()
+        mse = over_squared_error / nr_pixels
+        track_value("hv_mse", mse, "scalar")
 
     # *
     imgs = raw_data["imgs"]
-    selected_idx = np.random.randint(0, len(imgs), size=(8,)).tolist()
+    selected_idx = np.random.randint(0, len(imgs), size=(min(8, len(imgs)),)).tolist()
     imgs = np.array([imgs[idx] for idx in selected_idx])
     true_np = np.array([true_np[idx] for idx in selected_idx])
     true_hv = np.array([true_hv[idx] for idx in selected_idx])

@@ -237,15 +237,41 @@ class EarlyStopping(BaseCallbacks):
 
 ####
 class AccumulateRawOutput(BaseCallbacks):
+    def __init__(self, max_viz_samples=8):
+        super().__init__()
+        self.max_viz_samples = max_viz_samples
+
     def run(self, state, event):
-        step_output = state.step_output["raw"]
         accumulated_output = state.epoch_accumulated_output
 
+        # Accumulate streaming stats when provided (avoids buffering 1+ GB of arrays in RAM)
+        step_stats = state.step_output.get("stats")
+        if step_stats is not None:
+            acc_stats = accumulated_output.setdefault("_stats", {})
+            for k, v in step_stats.items():
+                if k in acc_stats:
+                    acc_stats[k] = acc_stats[k] + v
+                else:
+                    acc_stats[k] = v.copy() if isinstance(v, np.ndarray) else v
+
+        step_output = state.step_output.get("raw")
+        if step_output is None:
+            return
+
         for key, step_value in step_output.items():
-            if key in accumulated_output:
-                accumulated_output[key].extend(list(step_value))
+            if step_stats is not None:
+                cur = accumulated_output.get(key, [])
+                remaining = self.max_viz_samples - len(cur)
+                if remaining <= 0:
+                    continue
+                accumulated_output.setdefault(key, []).extend(
+                    [np.array(x, copy=True) for x in list(step_value)[:remaining]]
+                )
             else:
-                accumulated_output[key] = list(step_value)
+                if key in accumulated_output:
+                    accumulated_output[key].extend(list(step_value))
+                else:
+                    accumulated_output[key] = list(step_value)
         return
 
 

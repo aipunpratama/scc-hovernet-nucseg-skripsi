@@ -147,7 +147,6 @@ class LoggingEpochOutput(BaseCallbacks):
         # * Serialize to Tensorboard
         tfwriter = state.log_info["tfwriter"]
         formatted_values = get_serializable_values("tensorboard")
-        # ! may need to flush to force update
         for value_name, value in formatted_values.items():
             # TODO: dynamically call this
             if value[0] == "scalar":
@@ -156,6 +155,7 @@ class LoggingEpochOutput(BaseCallbacks):
                 tfwriter.add_image(
                     value_name, value[1], current_epoch, dataformats="HWC"
                 )
-        # tfwriter.flush()
+        tfwriter.flush()
+        plt.close("all")
 
         return
