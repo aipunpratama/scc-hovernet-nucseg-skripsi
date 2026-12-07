@@ -24,7 +24,7 @@ python scripts/dataset/create_patient_split.py
 
 Skrip menghasilkan `train.txt`, `val.txt`, `test.txt`, dan `patient_split.json` di `Dataset/NucSeg/splits/`. Dataset dan berkas hasil eksperimen diabaikan oleh Git.
 
-Untuk Kaggle, notebook meng-clone branch `main` langsung dari repo publik ini; aktifkan Internet untuk clone pertama kali. Tambahkan dataset NucSeg (termasuk `splits/`) dan bobot `ImageNet-ResNet50-Preact_pytorch.tar` sebagai input Kaggle privat terpisah. Backbone ResNet-50 selalu digunakan; bobot pretrained ImageNet wajib untuk baseline final sesuai protokol penelitian. Aktifkan GPU Kaggle.
+Untuk Kaggle, notebook meng-clone branch `main` langsung dari repo publik ini dan mengunduh bobot pretrained dari [GitHub Release `pretrained-weights-v1`](https://github.com/aipunpratama/scc-hovernet-nucseg-skripsi/releases/tag/pretrained-weights-v1). Aktifkan Internet agar kode dan bobot dapat diunduh. Tambahkan hanya dataset NucSeg (termasuk `splits/`) sebagai Kaggle Input privat; bobot tidak perlu diunggah sebagai Kaggle Input. Notebook memverifikasi SHA-256 bobot sebelum training. Backbone ResNet-50 selalu digunakan; bobot pretrained ImageNet wajib untuk baseline final sesuai protokol penelitian. Aktifkan GPU Kaggle.
 
 ## Tes
 
