@@ -25,7 +25,6 @@ import inspect
 import json
 import sys
 import os
-os.environ['CUDA_LAUNCH_BLOCKING'] = "1"
 import shutil
 current_dir = os.path.dirname(os.path.realpath(__file__))
 # Bersihkan memori path VS Code agar Python tidak tersesat ke folder luar
