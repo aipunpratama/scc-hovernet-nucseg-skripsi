@@ -12,6 +12,7 @@ Usage:
 """
 
 import argparse
+import ctypes
 import gc
 import json
 import os
@@ -32,6 +33,17 @@ if HOVERNET_DIR not in sys.path:
 from dataloader.train_loader import FileLoader
 from models.hovernet.targets import gen_targets
 from models.hovernet.utils import dice_loss, mse_loss, msge_loss, xentropy_loss
+
+
+def _release_host_memory():
+    """Release unused Python/glibc host memory and CUDA cache to prevent Kaggle SIGKILL (OOM)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def _worker_init_fn(worker_id: int):
@@ -70,7 +82,7 @@ def build_dataloaders(nucseg_dir: str, batch_size: int, num_workers: int):
             drop_last=(split_name == "train"),
             num_workers=num_workers,
             worker_init_fn=_worker_init_fn if num_workers > 0 else None,
-            pin_memory=torch.cuda.is_available(),
+            pin_memory=False,
             **({"prefetch_factor": 1} if num_workers > 0 else {}),
         )
     return loaders["train"], loaders["val"]
@@ -138,6 +150,7 @@ def run_epoch(model, loader, optimizer, device: str, train: bool, nr_types: int 
             for k, v in metrics.items():
                 totals[k] = totals.get(k, 0.0) + v
             n_batches += 1
+            del batch_data, loss, metrics
 
     return {k: v / max(n_batches, 1) for k, v in totals.items()}
 
@@ -190,7 +203,7 @@ def main():
     history_path = os.path.join(args.save_dir, "history.json")
 
     if args.resume and os.path.isfile(last_ckpt_path):
-        ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=False)
         state = ckpt["model_state"]
         if any(k.startswith("module.") for k in state.keys()):
             state = {k[len("module."):] if k.startswith("module.") else k: v for k, v in state.items()}
@@ -201,10 +214,16 @@ def main():
         best_val_loss = ckpt["best_val_loss"]
         best_epoch = ckpt.get("best_epoch", 0)
         patience_counter = ckpt.get("patience_counter", 0)
+        stopped_early = bool(ckpt.get("stopped_early", False))
         if os.path.isfile(history_path):
             with open(history_path, "r", encoding="utf-8") as f:
                 history = json.load(f)
         print(f"Resumed from epoch {ckpt['epoch']} (best_val_loss={best_val_loss:.4f} @ ep {best_epoch})")
+        del ckpt, state
+        _release_host_memory()
+        if stopped_early and os.path.isfile(best_model_path):
+            print(f"[Resume] Fine-tuning already stopped early at epoch {start_epoch - 1}. Skipping.")
+            return
 
     n_gpus = torch.cuda.device_count() if device == "cuda" else 0
     model = torch.nn.DataParallel(raw_model) if n_gpus > 1 else raw_model
@@ -248,6 +267,9 @@ def main():
         else:
             patience_counter += 1
 
+        if args.patience > 0 and patience_counter >= args.patience:
+            stopped_early = True
+
         # Save resumable checkpoint every epoch (unwrapped state_dict for single/multi-GPU portability)
         torch.save(
             {
@@ -258,6 +280,7 @@ def main():
                 "best_val_loss": best_val_loss,
                 "best_epoch": best_epoch,
                 "patience_counter": patience_counter,
+                "stopped_early": stopped_early,
             },
             last_ckpt_path,
         )
@@ -265,12 +288,9 @@ def main():
         with open(history_path, "w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
 
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _release_host_memory()
 
-        if args.patience > 0 and patience_counter >= args.patience:
-            stopped_early = True
+        if stopped_early:
             print(
                 f"[EarlyStopping] No val_loss improvement >= {args.min_delta} for "
                 f"{args.patience} epochs. Stopping at epoch {epoch} (best @ ep {best_epoch})."
