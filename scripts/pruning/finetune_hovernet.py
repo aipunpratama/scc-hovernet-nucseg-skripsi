@@ -8,7 +8,7 @@ Usage:
   python scripts/pruning/finetune_hovernet.py \
       --pruned-model outputs/pruned/ca_r0.5.pt \
       --save-dir outputs/finetuned/ca_r0.5 \
-      --epochs 30 --lr 1e-5 --batch-size 16 --resume
+      --epochs 30 --lr 1e-5 --batch-size 8 --resume
 """
 
 import argparse
@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--nucseg-dir", type=str, default=None, help="Override NUCSEG_DIR")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--lr", type=float, default=1e-5)
-    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--scheduler", choices=["plateau", "step"], default="plateau")
     parser.add_argument("--step-size", type=int, default=15, help="StepLR decay step (if --scheduler step)")
@@ -162,13 +162,15 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     nucseg_dir = args.nucseg_dir or os.environ.get("NUCSEG_DIR", os.path.join(REPO_ROOT, "Dataset", "NucSeg"))
 
-    model = torch.load(args.pruned_model, map_location=device, weights_only=False)
-    model.to(device)
-    if hasattr(model, "freeze"):
-        model.freeze = False
-    nr_types = getattr(model, "nr_types", 6) or 6
+    raw_model = torch.load(args.pruned_model, map_location="cpu", weights_only=False)
+    if isinstance(raw_model, torch.nn.DataParallel):
+        raw_model = raw_model.module
+    if hasattr(raw_model, "freeze"):
+        raw_model.freeze = False
+    nr_types = getattr(raw_model, "nr_types", 6) or 6
+    raw_model.to(device)
 
-    optimizer = optim.Adam(model.parameters(), lr=args.lr, betas=(0.9, 0.999))
+    optimizer = optim.Adam(raw_model.parameters(), lr=args.lr, betas=(0.9, 0.999))
     if args.scheduler == "plateau":
         scheduler = optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, mode="min", factor=0.5, patience=4, min_lr=1e-7
@@ -189,7 +191,10 @@ def main():
 
     if args.resume and os.path.isfile(last_ckpt_path):
         ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
-        model.load_state_dict(ckpt["model_state"])
+        state = ckpt["model_state"]
+        if any(k.startswith("module.") for k in state.keys()):
+            state = {k[len("module."):] if k.startswith("module.") else k: v for k, v in state.items()}
+        raw_model.load_state_dict(state)
         optimizer.load_state_dict(ckpt["optimizer_state"])
         scheduler.load_state_dict(ckpt["scheduler_state"])
         start_epoch = ckpt["epoch"] + 1
@@ -201,8 +206,12 @@ def main():
                 history = json.load(f)
         print(f"Resumed from epoch {ckpt['epoch']} (best_val_loss={best_val_loss:.4f} @ ep {best_epoch})")
 
+    n_gpus = torch.cuda.device_count() if device == "cuda" else 0
+    model = torch.nn.DataParallel(raw_model) if n_gpus > 1 else raw_model
+    gpu_info = f"{device} ({n_gpus} GPUs, DataParallel)" if n_gpus > 1 else device
+
     train_loader, val_loader = build_dataloaders(nucseg_dir, args.batch_size, args.num_workers)
-    print(f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | Device: {device}")
+    print(f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | Device: {gpu_info}")
 
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
@@ -234,16 +243,16 @@ def main():
             best_val_loss = val_metrics["total"]
             best_epoch = epoch
             patience_counter = 0
-            torch.save(model, best_model_path)
+            torch.save(raw_model, best_model_path)
             print(f"  -> New best model saved to {best_model_path} (val_loss={best_val_loss:.4f})")
         else:
             patience_counter += 1
 
-        # Save resumable checkpoint every epoch
+        # Save resumable checkpoint every epoch (unwrapped state_dict for single/multi-GPU portability)
         torch.save(
             {
                 "epoch": epoch,
-                "model_state": model.state_dict(),
+                "model_state": raw_model.state_dict(),
                 "optimizer_state": optimizer.state_dict(),
                 "scheduler_state": scheduler.state_dict(),
                 "best_val_loss": best_val_loss,
