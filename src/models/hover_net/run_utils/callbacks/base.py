@@ -117,7 +117,8 @@ class ConditionalSaver(BaseCallbacks):
         self.comparator = comparator
 
     def run(self, state, event):
-        if not state.logging:
+        target_state = state.global_state if state.global_state is not None else state
+        if not (state.logging or target_state.logging):
             return
 
         ops = {
@@ -137,12 +138,15 @@ class ConditionalSaver(BaseCallbacks):
             json_data = json.load(json_file)
 
         for epoch, epoch_stat in json_data.items():
+            if self.metric_name not in epoch_stat:
+                continue
             epoch_value = epoch_stat[self.metric_name]
             if op_func(epoch_value, best_value):
                 best_value = epoch_value
 
-        target_state = state.global_state if state.global_state is not None else state
         current_epoch = str(target_state.curr_epoch)
+        if current_epoch not in json_data or self.metric_name not in json_data[current_epoch]:
+            return
         current_value = json_data[current_epoch][self.metric_name]
         if not op_func(current_value, best_value):
             return  # simply return because not satisfy
@@ -166,12 +170,13 @@ class ConditionalSaver(BaseCallbacks):
 class EarlyStopping(BaseCallbacks):
     """Stop training early when monitored validation metric stops improving."""
 
-    def __init__(self, metric_name, mode="max", patience=20, min_delta=1e-4):
+    def __init__(self, metric_name, mode="max", patience=20, min_delta=1e-4, min_epoch_frac=0.0):
         super().__init__()
         self.metric_name = metric_name
         self.mode = mode
         self.patience = patience
         self.min_delta = min_delta
+        self.min_epoch_frac = float(min_epoch_frac)
         self.best_value = -float("inf") if mode == "max" else float("inf")
         self.wait = 0
 
@@ -204,9 +209,9 @@ class EarlyStopping(BaseCallbacks):
                 self.wait += 1
 
     def run(self, state, event):
-        if self.patience <= 0 or not state.logging:
-            return
         target_state = state.global_state if state.global_state is not None else state
+        if self.patience <= 0 or not (state.logging or target_state.logging):
+            return
         if target_state.curr_epoch <= 1:
             self.reset()
         current_epoch = str(target_state.curr_epoch)
@@ -226,10 +231,12 @@ class EarlyStopping(BaseCallbacks):
             self.wait = 0
         else:
             self.wait += 1
-            if self.wait >= self.patience:
+            total_epochs = getattr(target_state, "nr_epochs", 0) or 0
+            min_epoch = int(round(total_epochs * self.min_epoch_frac))
+            if self.wait >= self.patience and target_state.curr_epoch >= min_epoch:
                 print(
                     f"[EarlyStopping] No improvement in {self.metric_name} for {self.patience} epochs "
-                    f"(best={self.best_value:.4f}). Triggering stop."
+                    f"(best={self.best_value:.4f}, epoch={target_state.curr_epoch}). Triggering stop."
                 )
                 target_state.should_stop = True
         return

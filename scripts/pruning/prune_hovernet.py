@@ -16,6 +16,7 @@ import argparse
 import gc
 import json
 import os
+import random
 import sys
 import time
 from collections import OrderedDict
@@ -66,6 +67,15 @@ class ClassAwareMultiBranchImportance(tp.importance.Importance):
         return torch.stack(group_imp, dim=0).mean(dim=0)
 
 
+def set_seed(seed: int):
+    """Set deterministic RNG seeds across Python, NumPy, and PyTorch."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
 def _normalize_vec(v: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
     return v / (v.norm(p=2) + eps)
 
@@ -98,8 +108,8 @@ def compute_class_aware_scores(
     gamma: float = 0.5,
     alpha: float = 0.5,
     device: str = "cuda",
-    max_batches: int = 16,
-    min_batches: int = 8,
+    max_batches: int = 32,
+    min_batches: int = 16,
     calib_tol: float = 5e-4,
 ) -> dict[nn.Module, torch.Tensor]:
     """Compute I_total = alpha * I_NC^CA + (1 - alpha) * I_seg for each encoder Conv2d."""
@@ -210,8 +220,8 @@ def prune_hovernet(
     gamma: float = 0.5,
     alpha: float = 0.5,
     device: str = "cuda",
-    max_batches: int = 16,
-    min_batches: int = 8,
+    max_batches: int = 32,
+    min_batches: int = 16,
     calib_tol: float = 5e-4,
 ) -> nn.Module:
     """Prune HoVer-Net encoder structurally while preserving decoder branch shapes."""
@@ -263,12 +273,15 @@ def main():
     parser.add_argument("--nucseg-dir", type=str, default=None, help="Override NUCSEG_DIR")
     parser.add_argument("--splits-dir", type=str, default=None, help="Override NUCSEG_SPLITS_DIR (defaults to <nucseg-dir>/splits)")
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--max-batches", type=int, default=16)
-    parser.add_argument("--min-batches", type=int, default=8)
+    parser.add_argument("--max-batches", type=int, default=32)
+    parser.add_argument("--min-batches", type=int, default=16)
     parser.add_argument("--calib-tol", type=float, default=5e-4, help="Early calibration convergence tolerance (0 to disable)")
     parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=10, help="Random seed for reproducible calibration sampling")
     parser.add_argument("--dry-run", action="store_true", help="Test pruning on synthetic batch")
     args = parser.parse_args()
+
+    set_seed(args.seed)
 
     # For dry-run, force CPU to avoid OOM on small local GPUs (real runs use Kaggle GPU)
     if args.dry_run:
@@ -311,7 +324,7 @@ def main():
         if not os.path.isfile(split_file):
             raise FileNotFoundError(f"Train split file not found: {split_file}")
         with open(split_file, "r", encoding="utf-8") as f:
-            file_list = [os.path.join(nucseg_dir, line.strip()) for line in f if line.strip()]
+            file_list = sorted(os.path.join(nucseg_dir, line.strip()) for line in f if line.strip())
         calib_ds = FileLoader(
             file_list,
             mode="valid",
@@ -321,10 +334,13 @@ def main():
             input_shape=[256, 256],
             mask_shape=[164, 164],
         )
+        calib_gen = torch.Generator()
+        calib_gen.manual_seed(args.seed)
         calib_loader = DataLoader(
             calib_ds,
             batch_size=args.batch_size,
             shuffle=True,
+            generator=calib_gen,
             num_workers=0,
             drop_last=False,
         )
@@ -366,6 +382,10 @@ def main():
                     "pruning_ratio": args.pruning_ratio,
                     "alpha": args.alpha,
                     "gamma": args.gamma,
+                    "seed": args.seed,
+                    "min_batches": args.min_batches,
+                    "max_batches": args.max_batches,
+                    "class_counts": class_counts,
                     "params_before": params_before,
                     "params_after": params_after,
                     "macs_before": float(macs_before),

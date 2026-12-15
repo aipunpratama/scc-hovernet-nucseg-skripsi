@@ -16,10 +16,12 @@ import ctypes
 import gc
 import json
 import os
+import random
 import sys
 import time
 from collections import OrderedDict
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 import torch.optim as optim
@@ -33,6 +35,15 @@ if HOVERNET_DIR not in sys.path:
 from dataloader.train_loader import FileLoader
 from models.hovernet.targets import gen_targets
 from models.hovernet.utils import dice_loss, mse_loss, msge_loss, xentropy_loss
+
+
+def set_seed(seed: int):
+    """Set deterministic RNG seeds across Python, NumPy, and PyTorch."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
 def _release_host_memory():
@@ -56,7 +67,7 @@ def _worker_init_fn(worker_id: int):
         worker_info.dataset.setup_augmentor(worker_id, worker_seed)
 
 
-def build_dataloaders(nucseg_dir: str, splits_dir: str, batch_size: int, num_workers: int):
+def build_dataloaders(nucseg_dir: str, splits_dir: str, batch_size: int, num_workers: int, seed: int = 10):
     """Build train and validation DataLoaders from patient-level split files."""
     loaders = {}
     for split_name, loader_mode in [("train", "train"), ("val", "valid")]:
@@ -75,10 +86,13 @@ def build_dataloaders(nucseg_dir: str, splits_dir: str, batch_size: int, num_wor
             input_shape=[256, 256],
             mask_shape=[164, 164],
         )
+        gen = torch.Generator()
+        gen.manual_seed(seed)
         loaders[split_name] = DataLoader(
             ds,
             batch_size=batch_size,
             shuffle=(split_name == "train"),
+            generator=gen if split_name == "train" else None,
             drop_last=(split_name == "train"),
             num_workers=num_workers,
             worker_init_fn=_worker_init_fn if num_workers > 0 else None,
@@ -169,8 +183,11 @@ def main():
     parser.add_argument("--step-size", type=int, default=15, help="StepLR decay step (if --scheduler step)")
     parser.add_argument("--patience", type=int, default=10, help="Early stopping patience (0 to disable)")
     parser.add_argument("--min-delta", type=float, default=1e-4, help="Minimum val_loss improvement")
+    parser.add_argument("--seed", type=int, default=10, help="Random seed for reproducible fine-tuning")
     parser.add_argument("--resume", action="store_true", help="Resume from last_ckpt.pt in save-dir")
     args = parser.parse_args()
+
+    set_seed(args.seed)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     os.makedirs(args.save_dir, exist_ok=True)
@@ -231,7 +248,7 @@ def main():
     model = torch.nn.DataParallel(raw_model) if n_gpus > 1 else raw_model
     gpu_info = f"{device} ({n_gpus} GPUs, DataParallel)" if n_gpus > 1 else device
 
-    train_loader, val_loader = build_dataloaders(nucseg_dir, splits_dir, args.batch_size, args.num_workers)
+    train_loader, val_loader = build_dataloaders(nucseg_dir, splits_dir, args.batch_size, args.num_workers, seed=args.seed)
     print(f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | Device: {gpu_info}")
 
     for epoch in range(start_epoch, args.epochs + 1):
@@ -256,7 +273,7 @@ def main():
         print(
             f"[Epoch {epoch:03d}/{args.epochs:03d}] "
             f"train_loss={train_metrics['total']:.4f} | val_loss={val_metrics['total']:.4f} "
-            f"(np_dice={val_metrics['np_dice']:.4f}, tp_dice={val_metrics['tp_dice']:.4f}) "
+            f"(np_dice_loss={val_metrics['np_dice']:.4f}, tp_dice_loss={val_metrics['tp_dice']:.4f}) "
             f"| lr={row['lr']:.2e} | {dt:.1f}s"
         )
 

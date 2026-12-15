@@ -1,6 +1,19 @@
+import ctypes
 import gc
 import tqdm
 from enum import Enum
+import torch
+
+
+def _release_host_memory():
+    """Release unused Python/glibc host memory and CUDA cache to prevent Kaggle SIGKILL (OOM)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 ####
@@ -53,6 +66,7 @@ class State(object):
 
         self.global_state = None
         self.should_stop = False
+        self.nr_epochs = 0
         return
 
     def reset_variable(self):
@@ -136,6 +150,8 @@ class RunEngine(object):
         # TODO: refactor this
         if chained:
             self.state.curr_epoch = 0
+        else:
+            self.state.nr_epochs = nr_epoch
         self.state.global_state = shared_state
 
         while self.state.curr_epoch < nr_epoch:
@@ -202,7 +218,7 @@ class RunEngine(object):
             self.state.epoch_accumulated_output.clear()
             self.state.step_output = None
             self.state.run_accumulated_output.clear()
-            gc.collect()
+            _release_host_memory()
 
             if not chained and self.state.should_stop:
                 print(f"[EarlyStopping] Stopping training early at epoch {self.state.curr_epoch}.")

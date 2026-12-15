@@ -120,9 +120,11 @@ def valid_step(batch_data, run_info):
     imgs_gpu = imgs.to("cuda").type(torch.float32)  # to NCHW
     imgs_gpu = imgs_gpu.permute(0, 3, 1, 2).contiguous()
 
-    # HWC
-    true_np = torch.squeeze(true_np).to("cuda").type(torch.int64)
-    true_hv = torch.squeeze(true_hv).to("cuda").type(torch.float32)
+    # HWC (preserve batch dim even if last validation batch has size 1)
+    if true_np.ndim == 4 and true_np.shape[-1] == 1:
+        true_np = true_np.squeeze(-1)
+    true_np = true_np.to("cuda").type(torch.int64)
+    true_hv = true_hv.to("cuda").type(torch.float32)
 
     true_dict = {
         "np": true_np,
@@ -131,7 +133,9 @@ def valid_step(batch_data, run_info):
 
     if model.module.nr_types is not None:
         true_tp = batch_data["tp_map"]
-        true_tp = torch.squeeze(true_tp).to("cuda").type(torch.int64)
+        if true_tp.ndim == 4 and true_tp.shape[-1] == 1:
+            true_tp = true_tp.squeeze(-1)
+        true_tp = true_tp.to("cuda").type(torch.int64)
         true_dict["tp"] = true_tp
 
     # --------------------------------------------------------------
@@ -307,9 +311,17 @@ def proc_valid_step_output(raw_data, nr_types=None):
         track_value("np_dice", dice_np, "scalar")
 
         if nr_types is not None and "tp_inter" in stats:
+            fg_tp_dices = []
             for type_id in range(0, nr_types):
-                dice_tp = 2 * stats["tp_inter"][type_id] / (stats["tp_total"][type_id] + 1.0e-8)
-                track_value("tp_dice_%d" % type_id, float(dice_tp), "scalar")
+                dice_tp = float(2 * stats["tp_inter"][type_id] / (stats["tp_total"][type_id] + 1.0e-8))
+                track_value("tp_dice_%d" % type_id, dice_tp, "scalar")
+                if type_id > 0:
+                    fg_tp_dices.append(dice_tp)
+            tp_macro_dice = float(np.mean(fg_tp_dices)) if fg_tp_dices else 0.0
+            track_value("tp_macro_dice", tp_macro_dice, "scalar")
+            track_value("combined_score", float(0.5 * dice_np + 0.5 * tp_macro_dice), "scalar")
+        else:
+            track_value("combined_score", float(dice_np), "scalar")
 
         mse = stats["over_squared_error"] / nr_pixels
         track_value("hv_mse", float(mse), "scalar")
@@ -346,6 +358,7 @@ def proc_valid_step_output(raw_data, nr_types=None):
         if nr_types is not None:
             pred_tp = raw_data["pred_tp"]
             true_tp = raw_data["true_tp"]
+            fg_tp_dices = []
             for type_id in range(0, nr_types):
                 over_inter = 0
                 over_total = 0
@@ -355,8 +368,15 @@ def proc_valid_step_output(raw_data, nr_types=None):
                     inter, total = _dice_info(patch_true_tp, patch_pred_tp, type_id)
                     over_inter += inter
                     over_total += total
-                dice_tp = 2 * over_inter / (over_total + 1.0e-8)
+                dice_tp = float(2 * over_inter / (over_total + 1.0e-8))
                 track_value("tp_dice_%d" % type_id, dice_tp, "scalar")
+                if type_id > 0:
+                    fg_tp_dices.append(dice_tp)
+            tp_macro_dice = float(np.mean(fg_tp_dices)) if fg_tp_dices else 0.0
+            track_value("tp_macro_dice", tp_macro_dice, "scalar")
+            track_value("combined_score", float(0.5 * dice_np + 0.5 * tp_macro_dice), "scalar")
+        else:
+            track_value("combined_score", float(dice_np), "scalar")
 
         # * HV regression statistic
         pred_hv = raw_data["pred_hv"]

@@ -1,4 +1,4 @@
-﻿"""run_train.py
+"""run_train.py
 
 Main HoVer-Net training script.
 
@@ -301,10 +301,11 @@ class TrainManager(Config):
                         callback.triggered_engine = runner_dict[triggered_runner_name]
                     runner.add_event_handler(event, callback)
 
-        # retrieve main runner
+        # retrieve main runner and propagate logging flags to all runners (including valid)
         main_runner = runner_dict["train"]
-        main_runner.state.logging = self.logging
-        main_runner.state.log_dir = log_dir
+        for _runner in runner_dict.values():
+            _runner.state.logging = self.logging
+            _runner.state.log_dir = log_dir
 
         if resuming_phase:
             ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=False)
@@ -324,7 +325,7 @@ class TrainManager(Config):
             ):
                 if hasattr(cb, "restore_from_json") and self.logging:
                     cb.restore_from_json(log_info["json_file"])
-            print(f"[Resume] Loaded {last_ckpt_path} â€” resuming at epoch {resume_epoch + 1}/{opt['nr_epochs']}")
+            print(f"[Resume] Loaded {last_ckpt_path} - resuming at epoch {resume_epoch + 1}/{opt['nr_epochs']}")
 
         # start the run loop
         main_runner.run(opt["nr_epochs"])

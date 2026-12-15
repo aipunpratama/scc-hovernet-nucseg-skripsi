@@ -123,11 +123,11 @@ def get_config(nr_type, mode):
                     ],
                     Events.EPOCH_COMPLETED: [
                         TrackLr(),
-                        PeriodicSaver(per_n_epoch=10),
                         # VisualizeOutput(viz_step_output),
                         LoggingEpochOutput(),
                         TriggerEngine("valid"),
                         ScheduleLr(),
+                        PeriodicSaver(per_n_epoch=10),
                     ],
                 },
             },
@@ -145,12 +145,13 @@ def get_config(nr_type, mode):
                             lambda a: proc_valid_step_output(a, nr_types=nr_type)
                         ),
                         LoggingEpochOutput(),
-                        ConditionalSaver("valid-np_dice", ">="),
+                        ConditionalSaver("valid-combined_score", ">="),
                         EarlyStopping(
-                            "valid-np_dice",
+                            "valid-combined_score",
                             mode="max",
                             patience=int(os.environ.get("HOVERNET_PATIENCE", "20")),
                             min_delta=1e-4,
+                            min_epoch_frac=0.6,
                         ),
                     ],
                 },

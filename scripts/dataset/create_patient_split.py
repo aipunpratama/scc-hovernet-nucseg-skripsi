@@ -71,6 +71,10 @@ def main():
 
     manifest = {
         "total_patches": len(all_patches),
+        "wsi_to_patient": {
+            wsi: wsi_to_pat[wsi]
+            for wsi in sorted(wsi_to_pat.keys(), key=lambda x: int(x.split("_")[1]))
+        },
         "splits": {
             key: {
                 "num_patches": len(splits[key]),
