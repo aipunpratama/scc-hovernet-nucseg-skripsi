@@ -40,10 +40,12 @@ class Config(object):
 
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
         nucseg_dir = os.environ.get("NUCSEG_DIR", os.path.join(repo_root, "Dataset", "NucSeg"))
+        splits_dir = os.environ.get("NUCSEG_SPLITS_DIR") or os.path.join(nucseg_dir, "splits")
         self.nucseg_dir = nucseg_dir
+        self.splits_dir = splits_dir
         self.split_files = {
-            "train": os.path.join(nucseg_dir, "splits", "train.txt"),
-            "valid": os.path.join(nucseg_dir, "splits", "val.txt"),
+            "train": os.path.join(splits_dir, "train.txt"),
+            "valid": os.path.join(splits_dir, "val.txt"),
         }
 
         self.train_dir_list = [

@@ -56,11 +56,11 @@ def _worker_init_fn(worker_id: int):
         worker_info.dataset.setup_augmentor(worker_id, worker_seed)
 
 
-def build_dataloaders(nucseg_dir: str, batch_size: int, num_workers: int):
+def build_dataloaders(nucseg_dir: str, splits_dir: str, batch_size: int, num_workers: int):
     """Build train and validation DataLoaders from patient-level split files."""
     loaders = {}
     for split_name, loader_mode in [("train", "train"), ("val", "valid")]:
-        split_file = os.path.join(nucseg_dir, "splits", f"{split_name}.txt")
+        split_file = os.path.join(splits_dir, f"{split_name}.txt")
         if not os.path.isfile(split_file):
             raise FileNotFoundError(f"Split file not found: {split_file}")
         with open(split_file, "r", encoding="utf-8") as f:
@@ -160,6 +160,7 @@ def main():
     parser.add_argument("--pruned-model", type=str, required=True, help="Path to pruned .pt model")
     parser.add_argument("--save-dir", type=str, required=True, help="Directory to save checkpoints/logs")
     parser.add_argument("--nucseg-dir", type=str, default=None, help="Override NUCSEG_DIR")
+    parser.add_argument("--splits-dir", type=str, default=None, help="Override NUCSEG_SPLITS_DIR (defaults to <nucseg-dir>/splits)")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--lr", type=float, default=1e-5)
     parser.add_argument("--batch-size", type=int, default=8)
@@ -174,6 +175,7 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     os.makedirs(args.save_dir, exist_ok=True)
     nucseg_dir = args.nucseg_dir or os.environ.get("NUCSEG_DIR", os.path.join(REPO_ROOT, "Dataset", "NucSeg"))
+    splits_dir = args.splits_dir or os.environ.get("NUCSEG_SPLITS_DIR") or os.path.join(nucseg_dir, "splits")
 
     raw_model = torch.load(args.pruned_model, map_location="cpu", weights_only=False)
     if isinstance(raw_model, torch.nn.DataParallel):
@@ -229,7 +231,7 @@ def main():
     model = torch.nn.DataParallel(raw_model) if n_gpus > 1 else raw_model
     gpu_info = f"{device} ({n_gpus} GPUs, DataParallel)" if n_gpus > 1 else device
 
-    train_loader, val_loader = build_dataloaders(nucseg_dir, args.batch_size, args.num_workers)
+    train_loader, val_loader = build_dataloaders(nucseg_dir, splits_dir, args.batch_size, args.num_workers)
     print(f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | Device: {gpu_info}")
 
     for epoch in range(start_epoch, args.epochs + 1):

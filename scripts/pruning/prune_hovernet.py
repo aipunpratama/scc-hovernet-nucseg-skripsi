@@ -261,6 +261,7 @@ def main():
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to baseline HoVer-Net .tar checkpoint")
     parser.add_argument("--save-path", type=str, default=None, help="Output path for pruned .pt model")
     parser.add_argument("--nucseg-dir", type=str, default=None, help="Override NUCSEG_DIR")
+    parser.add_argument("--splits-dir", type=str, default=None, help="Override NUCSEG_SPLITS_DIR (defaults to <nucseg-dir>/splits)")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--max-batches", type=int, default=16)
     parser.add_argument("--min-batches", type=int, default=8)
@@ -289,9 +290,9 @@ def main():
     example_input = _make_example_inputs(device)
     macs_before, params_before = count_model_stats(model, example_input)
 
-    # Verified leak-free NucSeg TRAIN split counts (164x164 target region of splits/train.txt, 4,952 patches)
+    # Verified leak-free NucSeg TRAIN split v2 counts (164x164 target region of splits/train.txt, 5,516 patches)
     # 1: Granulocyte, 2: Lymphocyte, 3: Plasma, 4: Stroma, 5: Tumor
-    class_counts = {1: 1029, 2: 12469, 3: 1915, 4: 12891, 5: 19064}
+    class_counts = {1: 4234, 2: 14172, 3: 4140, 4: 13557, 5: 20195}
 
     if args.dry_run:
         # Synthetic calibration batch matching HoVer-Net 'fast' mode (256x256 in, 164x164 out)
@@ -305,7 +306,8 @@ def main():
         calib_loader = [synth_batch]
     else:
         nucseg_dir = args.nucseg_dir or os.environ.get("NUCSEG_DIR", os.path.join(REPO_ROOT, "Dataset", "NucSeg"))
-        split_file = os.path.join(nucseg_dir, "splits", "train.txt")
+        splits_dir = args.splits_dir or os.environ.get("NUCSEG_SPLITS_DIR") or os.path.join(nucseg_dir, "splits")
+        split_file = os.path.join(splits_dir, "train.txt")
         if not os.path.isfile(split_file):
             raise FileNotFoundError(f"Train split file not found: {split_file}")
         with open(split_file, "r", encoding="utf-8") as f:

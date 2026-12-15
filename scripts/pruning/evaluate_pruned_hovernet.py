@@ -131,13 +131,15 @@ def main():
     parser.add_argument("--model-type", choices=["baseline", "pruned"], required=True)
     parser.add_argument("--split", choices=["val", "test"], default="test")
     parser.add_argument("--nucseg-dir", type=str, default=None)
+    parser.add_argument("--splits-dir", type=str, default=None, help="Override NUCSEG_SPLITS_DIR (defaults to <nucseg-dir>/splits)")
     parser.add_argument("--max-patches", type=int, default=None, help="Optional cap for quick debug")
     parser.add_argument("--output-json", type=str, default=None)
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     nucseg_dir = args.nucseg_dir or os.environ.get("NUCSEG_DIR", os.path.join(REPO_ROOT, "Dataset", "NucSeg"))
-    split_file = os.path.join(nucseg_dir, "splits", f"{args.split}.txt")
+    splits_dir = args.splits_dir or os.environ.get("NUCSEG_SPLITS_DIR") or os.path.join(nucseg_dir, "splits")
+    split_file = os.path.join(splits_dir, f"{args.split}.txt")
     if not os.path.isfile(split_file):
         raise FileNotFoundError(f"Split file not found: {split_file}")
 

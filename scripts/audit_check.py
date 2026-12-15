@@ -23,8 +23,9 @@ print("\n[config.py]")
 print("  model_mode:", grep(r'model_mode = "(\w+)"', cfg))
 print("  act_shape (input):", grep(r'act_shape = \[(\d+), \d+\]', cfg))
 print("  out_shape (mask):", grep(r'out_shape = \[(\d+), \d+\]', cfg))
-print("  train_split:", 'os.path.join(nucseg_dir, "splits", "train.txt")' in cfg)
-print("  val_split  :", 'os.path.join(nucseg_dir, "splits", "val.txt")' in cfg)
+print("  train_split:", 'os.path.join(splits_dir, "train.txt")' in cfg)
+print("  val_split  :", 'os.path.join(splits_dir, "val.txt")' in cfg)
+print("  splits_override (NUCSEG_SPLITS_DIR):", "NUCSEG_SPLITS_DIR" in cfg)
 
 # --- opt.py
 print("\n[opt.py]")
