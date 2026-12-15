@@ -303,9 +303,9 @@ def main():
     example_input = _make_example_inputs(device)
     macs_before, params_before = count_model_stats(model, example_input)
 
-    # Verified leak-free NucSeg TRAIN split v2 counts (164x164 target region of splits/train.txt, 5,516 patches)
+    # Verified leak-free NucSeg TRAIN split v2 counts (164x164 target region of splits/train.txt, 5,056 patches)
     # 1: Granulocyte, 2: Lymphocyte, 3: Plasma, 4: Stroma, 5: Tumor
-    class_counts = {1: 4234, 2: 14172, 3: 4140, 4: 13557, 5: 20195}
+    class_counts = {1: 4258, 2: 15957, 3: 4066, 4: 13036, 5: 23032}
 
     if args.dry_run:
         # Synthetic calibration batch matching HoVer-Net 'fast' mode (256x256 in, 164x164 out)

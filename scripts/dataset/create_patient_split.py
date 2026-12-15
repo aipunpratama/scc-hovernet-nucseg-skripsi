@@ -13,11 +13,12 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
-# Stratified patient-level split v2 (12 Train / 3 Val / 3 Test; ~80.9% / 9.6% / 9.5% patches)
-# Balanced across 40x/20x resolutions AND all 5 cell classes (Train holds 64.1%-77.8%
-# of every class; Val holds 9.4%-23.6%; Test holds 11.7%-21.8%, all substantial patients >= 112 patches).
-VAL_PATIENTS = ["pat_1", "pat_6", "pat_16"]
-TEST_PATIENTS = ["pat_3", "pat_9", "pat_13"]
+# Stratified patient-level split v2 (12 Train / 3 Val / 3 Test; 74.2% / 14.8% / 11.0% patches)
+# Jointly balanced across 40x/20x resolutions (Train holds 50.0% of 20x patches via pat_16)
+# AND all 5 cell classes (Train 63.6%-78.3%, Val 8.1%-20.0%, Test 13.3%-19.9%),
+# with all 3 substantial Test patients (>=112 patches) containing all 5 cell classes.
+VAL_PATIENTS = ["pat_2", "pat_6", "pat_17"]
+TEST_PATIENTS = ["pat_3", "pat_10", "pat_13"]
 
 
 def main():
