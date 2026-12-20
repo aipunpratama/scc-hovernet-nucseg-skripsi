@@ -114,6 +114,11 @@ def compute_class_aware_scores(
 ) -> dict[nn.Module, torch.Tensor]:
     """Compute I_total = alpha * I_NC^CA + (1 - alpha) * I_seg for each encoder Conv2d."""
     model.eval()
+    n_gpus = torch.cuda.device_count() if device == "cuda" else 0
+    run_model: nn.Module = nn.DataParallel(model) if n_gpus > 1 else model
+    gpu_info = f"{device} ({n_gpus} GPUs, DataParallel)" if n_gpus > 1 else device
+    print(f"[Calibration] Computing class-aware Taylor scores on {gpu_info} (min={min_batches}, max={max_batches} batches)")
+
     encoder_convs = [
         m for name, m in model.named_modules()
         if isinstance(m, nn.Conv2d) and not name.startswith("decoder.")
@@ -140,8 +145,8 @@ def compute_class_aware_scores(
         true_np_oh = F.one_hot(true_np, num_classes=2).float()
 
         # 1) Segmentation branch importance (NP + HV)
-        model.zero_grad()
-        pred = model(imgs)
+        model.zero_grad(set_to_none=True)
+        pred = run_model(imgs)
         pred_np = F.softmax(pred["np"].permute(0, 2, 3, 1).contiguous(), dim=-1)
         pred_hv = pred["hv"].permute(0, 2, 3, 1).contiguous()
         loss_seg = (
@@ -156,6 +161,8 @@ def compute_class_aware_scores(
                 seg_scores[m] += (m.weight.detach() * m.weight.grad.detach()).abs().sum(dim=(1, 2, 3))
         del pred, pred_np, pred_hv, loss_seg
         model.zero_grad(set_to_none=True)
+        if device == "cuda":
+            torch.cuda.empty_cache()
         gc.collect()
 
         # 2) Per-class NC branch importance
@@ -164,7 +171,7 @@ def compute_class_aware_scores(
             if mask_c.sum() == 0:
                 continue
             model.zero_grad(set_to_none=True)
-            pred = model(imgs)
+            pred = run_model(imgs)
             logits_tp = pred["tp"].permute(0, 2, 3, 1).contiguous()
             # Cross-entropy restricted to pixels of class c
             loss_c = F.cross_entropy(logits_tp[mask_c], true_tp[mask_c])
@@ -174,6 +181,8 @@ def compute_class_aware_scores(
                     nc_scores[c][m] += (m.weight.detach() * m.weight.grad.detach()).abs().sum(dim=(1, 2, 3))
             del pred, logits_tp, loss_c
             model.zero_grad(set_to_none=True)
+            if device == "cuda":
+                torch.cuda.empty_cache()
             gc.collect()
 
         batches_done += 1
@@ -191,9 +200,15 @@ def compute_class_aware_scores(
                         f"[AdaptiveCalibration] Converged at batch {batches_done}/{max_batches} "
                         f"(cos_sim={cos_sim:.6f})."
                     )
+                    del run_model
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
                     return cur_scores
             prev_flat = cur_flat
 
+    del run_model
+    if device == "cuda":
+        torch.cuda.empty_cache()
     return _combine_layer_scores(
         encoder_convs, nc_scores, seg_scores, norm_w, nr_types, alpha, device
     )
@@ -291,13 +306,16 @@ def main():
     model = create_model(input_ch=3, nr_types=6, freeze=False, mode="fast").to(device)
 
     if args.checkpoint:
-        ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
         state = ckpt.get("desc", ckpt)
         # Strip DataParallel 'module.' prefix if present
         cleaned_state = OrderedDict(
             (k[7:] if k.startswith("module.") else k, v) for k, v in state.items()
         )
         model.load_state_dict(cleaned_state, strict=True)
+        del ckpt, state, cleaned_state
+        if device == "cuda":
+            torch.cuda.empty_cache()
         print(f"Loaded baseline checkpoint from {args.checkpoint}")
 
     example_input = _make_example_inputs(device)
