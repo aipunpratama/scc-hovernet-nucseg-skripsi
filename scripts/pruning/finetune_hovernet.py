@@ -182,6 +182,12 @@ def main():
     parser.add_argument("--scheduler", choices=["plateau", "step"], default="plateau")
     parser.add_argument("--step-size", type=int, default=15, help="StepLR decay step (if --scheduler step)")
     parser.add_argument("--patience", type=int, default=10, help="Early stopping patience (0 to disable)")
+    parser.add_argument(
+        "--min-epochs",
+        type=int,
+        default=10,
+        help="Minimum epoch before best-model selection and early stopping begin",
+    )
     parser.add_argument("--min-delta", type=float, default=1e-4, help="Minimum val_loss improvement")
     parser.add_argument("--seed", type=int, default=10, help="Random seed for reproducible fine-tuning")
     parser.add_argument("--resume", action="store_true", help="Resume from last_ckpt.pt in save-dir")
@@ -248,8 +254,13 @@ def main():
     model = torch.nn.DataParallel(raw_model) if n_gpus > 1 else raw_model
     gpu_info = f"{device} ({n_gpus} GPUs, DataParallel)" if n_gpus > 1 else device
 
+    effective_min_epochs = min(max(1, args.min_epochs), args.epochs)
+
     train_loader, val_loader = build_dataloaders(nucseg_dir, splits_dir, args.batch_size, args.num_workers, seed=args.seed)
-    print(f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | Device: {gpu_info}")
+    print(
+        f"Train batches: {len(train_loader)} | Val batches: {len(val_loader)} | "
+        f"Device: {gpu_info} | min_epochs: {effective_min_epochs}"
+    )
 
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
@@ -277,17 +288,23 @@ def main():
             f"| lr={row['lr']:.2e} | {dt:.1f}s"
         )
 
-        if val_metrics["total"] < best_val_loss - args.min_delta:
-            best_val_loss = val_metrics["total"]
-            best_epoch = epoch
-            patience_counter = 0
-            torch.save(raw_model, best_model_path)
-            print(f"  -> New best model saved to {best_model_path} (val_loss={best_val_loss:.4f})")
-        else:
-            patience_counter += 1
+        if epoch >= effective_min_epochs:
+            if val_metrics["total"] < best_val_loss - args.min_delta:
+                best_val_loss = val_metrics["total"]
+                best_epoch = epoch
+                patience_counter = 0
+                torch.save(raw_model, best_model_path)
+                print(f"  -> New best model saved to {best_model_path} (val_loss={best_val_loss:.4f})")
+            else:
+                patience_counter += 1
 
-        if args.patience > 0 and patience_counter >= args.patience:
-            stopped_early = True
+            if args.patience > 0 and patience_counter >= args.patience:
+                stopped_early = True
+        else:
+            print(
+                f"  [Warmup] Epoch {epoch}/{effective_min_epochs - 1}: "
+                f"best-model selection & EarlyStopping start at epoch {effective_min_epochs}"
+            )
 
         # Save resumable checkpoint every epoch (unwrapped state_dict for single/multi-GPU portability)
         torch.save(
@@ -319,6 +336,7 @@ def main():
     total_time_sec = round(sum(float(r["time_sec"]) for r in history), 1)
     summary = {
         "epochs_completed": len(history),
+        "min_epochs": effective_min_epochs,
         "best_epoch": best_epoch,
         "best_val_loss": round(best_val_loss, 6),
         "stopped_early": stopped_early,
